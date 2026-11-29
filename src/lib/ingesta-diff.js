@@ -241,9 +241,15 @@ export function construirDiff(items, positions, hist, fx = { USD: 1 }, ctx = {})
   for (const u of updates) {
     const a = u.ampl
     if (!a) continue
-    const ex = extras.filter(e => !e.usada && e.broker === u.pos.broker && e.t === u.pos.ticker.toUpperCase() && e.importe != null)
-      .sort((x, y) => Math.abs(x.importe - a.dif) - Math.abs(y.importe - a.dif))[0]
-    const compra = ex && Math.abs(ex.importe - a.dif) <= Math.max(2, a.dif * 0.03) ? ex : null
+    const exs = extras.filter(e => !e.usada && e.broker === u.pos.broker && e.t === u.pos.ticker.toUpperCase() && e.importe != null)
+      .sort((x, y) => Math.abs(x.importe - a.dif) - Math.abs(y.importe - a.dif))
+    const cerca = x => Math.abs(x - a.dif) <= Math.max(2, a.dif * 0.03)
+    // Una fila de compra por ese importe o, si el bróker ejecutó la orden en varias partes (IGLN 29/11/2026:
+    // 35,18 + 353,33), todas las filas de compra de ese valor sumadas.
+    const partes = exs[0] && cerca(exs[0].importe) ? [exs[0]] : exs.length > 1 && cerca(exs.reduce((s, e) => s + e.importe, 0)) ? exs : []
+    const uPartes = partes.length && partes.every(e => Number(e.r.unidades) > 0) ? partes.reduce((s, e) => s + Number(e.r.unidades), 0) : null
+    const fechas = partes.map(e => e.r.fecha_apertura).filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f || '')).sort()
+    const compra = partes.length ? { r: { unidades: uPartes, fecha_apertura: fechas[0] || '' } } : null
     const viejos = a.ups, invViejo = viejos.reduce((s, x) => s + Number(x.pos.invested), 0)
     // Reparto del valor por acciones (las de los lotes viejos = invertido / precio de entrada, solo en dólares; o
     // las de la compra) frente al total de la fila. Sin acciones fiables, por coste.
@@ -267,7 +273,7 @@ export function construirDiff(items, positions, hist, fx = { USD: 1 }, ctx = {})
     // Sin prueba (ni fila de compra por ese importe ni total que cuadre con su G/P): no se inventa un lote.
     // El valor se actualiza, el invertido no se toca y la fila queda marcada para que José la mire.
     if (!hayLote) { Object.assign(viejos[0], { dudosa: true, invLeido: a.total }); continue }
-    if (compra) compra.usada = true
+    for (const e of partes) e.usada = true
     const accNuevo = uCompra || (porAcciones ? U * (1 - k) : null)
     const fecha = compra && /^\d{4}-\d{2}-\d{2}$/.test(compra.r.fecha_apertura || '') ? compra.r.fecha_apertura : ''
     nuevas.push({

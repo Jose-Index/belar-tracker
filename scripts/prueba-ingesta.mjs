@@ -129,4 +129,17 @@ for (const [nombre, items] of [['cartera primero', [ibkrCartera, ibkrCompras, xt
   const d = construirDiff([cap('etoro', 'abiertas', { liquidez: 0.08, total_cuenta: null, posiciones: [{ ticker: 'SON.LS', invertido: 767.33, valor: 805.78, fecha_apertura: '2026-11-24' }] })], positions, [], fx, ctx)
   assert.equal(d.nuevas[0].bloque, 'TESIS'); assert.equal(d.nuevas[0].clase, undefined)
 }
+// ── La compra ejecutada en dos partes (IGLN 29/11/2026: 35,18 + 353,33) ──
+{
+  const dos = cap('ibkr', 'abiertas', { liquidez: null, total_cuenta: null, posiciones: [
+    { ticker: 'IGLN', invertido: 35.18, valor: null, fecha_apertura: '2026-11-24' },
+    { ticker: 'IGLN', invertido: 353.33, valor: null, fecha_apertura: '2026-11-24' },
+    { ticker: 'SPXS', invertido: 394.12, valor: null, fecha_apertura: '2026-11-24' },
+  ] })
+  const d = construirDiff([ibkrCartera, dos], positions, hist, fx, ctx)
+  const ig = d.nuevas.filter(n => n.ticker === 'IGLN')
+  assert.equal(d.nuevas.length, 2); assert.equal(ig.length, 1)
+  assert.equal(ig[0].invertido, 388.59); assert.equal(ig[0].entry_date, '2026-11-24'); assert.equal(ig[0].sel, true)
+  assert.equal(d.updates.find(u => u.pos.ticker === 'IGLN').dudosa, false)
+}
 console.log('prueba-ingesta: todo correcto')
