@@ -23,15 +23,6 @@ export const ESTADOS = {
   DUDA:   { label: '¿?',     urg: 1 },
   XSALIR: { label: 'xSALIR', urg: 0 },
 }
-const CLASES = {
-  NUCLEO: 'NÚCLEO', MOMENTUM: 'MOMENTUM', TACTICA: 'TÁCTICA', DISRUPTIVA: 'DISRUPT.',
-}
-const CLASE_AYUDA = {
-  NUCLEO: 'NÚCLEO — la base de la cartera: tesis de largo plazo y posiciones defensivas. Revisión semestral, SL amplio (−10/−20%) o sin SL: solo sale por invalidación estructural, nunca por ruido.',
-  MOMENTUM: 'MOMENTUM — crecimiento sostenido (beta >1.3, volatilidad >3%, breakout con volumen). Trailing SL activo (−7/−10%, mínimo 2×ATR).',
-  TACTICA: 'TÁCTICA — oportunidad de corto/medio plazo. SL técnico activo (−5/−8%, mínimo 2×ATR) sobre soporte claro.',
-  DISRUPTIVA: 'DISRUPTIVA — smallcap especulativa. Sizing pequeño, SL muy amplio o sin SL: la invalidación es la tesis, no el precio.',
-}
 const BROKERS = ['etoro', 'xtb', 'ibkr']
 const ORDEN_BROKER = { etoro: 0, xtb: 1, ibkr: 2 }   // orden de la casa, no alfabético
 const ORDENES = [
@@ -331,7 +322,9 @@ export default function Posiciones({ embed = false, onCambio, seleccionInicial =
         entry_date: n.entry_date || fechaLocalISO(),
         invested: n.invested, current_value: n.current_value,
         apalancamiento: n.apalancamiento || 1,
-        clase: n.clase, fuente: n.fuente || 'YO', bloque: n.bloque || bloquePorDefecto(n),
+        // `clase` es una columna heredada: se deriva de la tesis, nadie la elige (29/11/2026).
+        clase: claseDe(n.bloque || bloquePorDefecto(n)), fuente: n.fuente || 'YO', bloque: n.bloque || bloquePorDefecto(n),
+        ...(n.entry_price ? { entry_price: n.entry_price } : {}),
         ingest_badge: 'NEW', ingest_source: `captura ${n.broker} ${n.stamp}`,
       })
     }
@@ -412,7 +405,8 @@ export default function Posiciones({ embed = false, onCambio, seleccionInicial =
         entry_date: n.entry_date || fechaLocalISO(),
         invested: inv, current_value: n.valor ?? inv,
         apalancamiento: n.apalancamiento || 1,
-        clase: n.clase || 'TACTICA', fuente: n.fuente || 'YO', bloque: bloquePorDefecto({ ticker }),
+        clase: claseDe(n.bloque || bloquePorDefecto({ ticker })), fuente: n.fuente || 'YO', bloque: n.bloque || bloquePorDefecto({ ticker }),
+        ...(n.entry_price ? { entry_price: n.entry_price } : {}),
         ingest_badge: 'NEW', ingest_source: `captura ${n.broker} ${stamp}`,
       }); nAltas++
     }
@@ -448,9 +442,10 @@ export default function Posiciones({ embed = false, onCambio, seleccionInicial =
       return [...map.values()]
     })
 
-    // Altas pendientes: se dan de alta en el commit, con clase y fuente elegidas.
+    // Altas pendientes: se dan de alta en el commit, con la tesis elegida.
     setPendAltas(prev => {
-      const clave = n => `${n.broker}|${(n.ticker || n.nombre || '?').toUpperCase()}`
+      // Un lote nuevo de un valor que ya está (o dos compras del mismo valor) no se pisan: la fecha va en la clave.
+      const clave = n => `${n.broker}|${(n.ticker || n.nombre || '?').toUpperCase()}|${n.entry_date || ''}`
       const map = new Map(prev.map(x => [clave(x), x]))
       for (const n of d.nuevas) {
         if (!n.sel) continue
@@ -461,7 +456,7 @@ export default function Posiciones({ embed = false, onCambio, seleccionInicial =
           entry_date: n.entry_date || null,
           invested: inv, current_value: n.valor ?? inv,
           apalancamiento: n.apalancamiento || 1,
-          clase: n.clase || 'TACTICA', fuente: n.fuente || 'YO',
+          bloque: n.bloque || null, fuente: n.fuente || 'YO', entry_price: n.entry_price || null,
           stamp,
         })
       }

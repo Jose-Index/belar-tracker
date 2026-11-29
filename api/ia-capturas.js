@@ -10,6 +10,7 @@
 // modo 'auto' (24/10/2026, ingesta única del cierre de semana) → UNA captura por llamada; la IA decide
 //   si es de posiciones abiertas o de historial y devuelve { tipo: 'abiertas'|'cerradas', extracciones } con
 //   el formato del modo correspondiente.
+// 29/11/2026: `unidades` por fila y filas `compra` (lista de operaciones del día) para dar de alta un lote añadido.
 // 08/11/2026: tipo 'mixta' (xStation con abiertas + historial en la misma captura: extracciones con
 //   posiciones Y cierres) y una fila por línea del historial, sin agregar (lotes y tramos los casa BTP).
 
@@ -22,7 +23,7 @@ const PROMPT = `Eres el extractor de datos de BTP (Belar Tracker Pro), el tracke
 Analiza las capturas de pantalla adjuntas de sus brokers (eToro, XTB y/o IBKR) y extrae TODAS las posiciones visibles.
 
 Devuelve EXCLUSIVAMENTE un JSON con esta forma, sin texto adicional:
-{"extracciones":[{"broker":"etoro|xtb|ibkr","liquidez":123.45,"total_cuenta":10730.74,"posiciones":[{"nombre":"NVIDIA Corp","ticker":"NVDA","invertido":1717.08,"valor":1728.69,"gp":11.61,"gp_pct":0.68,"moneda":"USD","apalancamiento":1,"fecha_apertura":"2026-05-14"}]}]}
+{"extracciones":[{"broker":"etoro|xtb|ibkr","liquidez":123.45,"total_cuenta":10730.74,"posiciones":[{"nombre":"NVIDIA Corp","ticker":"NVDA","invertido":1717.08,"valor":1728.69,"gp":11.61,"gp_pct":0.68,"unidades":9.6,"moneda":"USD","apalancamiento":1,"fecha_apertura":"2026-05-14","compra":false}]}]}
 
 Reglas:
 - broker: dedúcelo por los RÓTULOS de las columnas, no por los colores (xStation también tiene tema claro):
@@ -40,6 +41,8 @@ Reglas:
 - gp = la columna G/P $ / Beneficio neto / PyG no realizadas SI está visible, CON SU SIGNO (negativo si la posición pierde); si no, null. Debe cumplirse invertido + gp = valor. Si no te cuadra, revisa qué columna es cada cosa antes de responder; nunca devuelvas gp con el signo cambiado.
 - ticker: el símbolo si aparece; si solo hay nombre comercial, tu mejor conversión a ticker (p.ej. "NVIDIA Corp"→"NVDA"). CopyTraders de eToro: usa el nombre del trader tal cual.
 - apalancamiento: x1 si no se indica.
+- unidades: número de acciones/participaciones de la fila si aparece (IBKR "Posición"/"Position"/"Cantidad", eToro "Unidades", XTB "Volumen"); si no, null.
+- compra (29/11/2026): si la captura NO es la cartera sino una lista de OPERACIONES u órdenes EJECUTADAS (IBKR "Operaciones"/"Trades"/"Órdenes" con "Comprado"/"Ejecutada"/"BOT", cantidad, precio y hora; eToro o XTB con la confirmación de una compra), cada COMPRA ejecutada va como una fila con "compra": true, invertido = importe total de esa compra (cantidad × precio, más comisión si se ve), valor = null, gp = null, unidades = cantidad comprada y fecha_apertura = fecha de la operación. Las ventas y las órdenes pendientes o canceladas se ignoran. En una pantalla de cartera normal, "compra": false. Nunca pongas el importe de una compra en "valor".
 - fecha_apertura: fecha de apertura SI aparece en la captura, en formato YYYY-MM-DD. En XTB es la columna "Hora de apertura" (formato dd.mm.aaaa: el DÍA va primero; "12.08.2026" → "2026-08-12"). Copia el AÑO con sus cuatro cifras tal como aparece: no lo cambies por otro. Si no aparece, null: NO la deduzcas ni pongas la de hoy.
 - AGREGACIÓN: si un instrumento aparece con varias sublíneas/lotes (XTB despliega cada orden), devuelve UNA sola posición por instrumento: usa los importes de la fila resumen del instrumento y, como fecha_apertura, la MÁS ANTIGUA de sus lotes. No devuelvas una posición por lote. EXCEPCIÓN: si en la lista de posiciones registradas (al final) el mismo broker y ticker aparece MÁS DE UNA VEZ, son estrategias distintas: devuelve cada lote por separado, con su propio invertido, valor y fecha.
 - liquidez: el saldo disponible/cash SI aparece en la captura (mira también la BARRA INFERIOR y la CABECERA de la pantalla, no solo la tabla); si no, null. PUEDE SER NEGATIVA (saldo deudor por margen): respeta el signo, un "-0,31" se devuelve como -0.31, nunca como 0.31 ni como otra cifra de la pantalla. Por broker: eToro "Saldo Total Disponible" / "Disponible" (barra inferior de "Mi Portafolio"); XTB "Capital disponible" (cabecera superior, junto a "Valor de Mis Operaciones"); IBKR "Efectivo liquidado" / "Efectivo total (in USD)" / "Cash". En eToro el saldo disponible NO es "Total Invertido" ni "Ganancia/Pérdida".

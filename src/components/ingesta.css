@@ -59,3 +59,7 @@
 .diff-falta ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
 .diff-falta h4 { color: var(--baja); }
 .ingesta .diff-sel.falta { border-color: var(--baja); background: #FDEFF0; }
+
+/* 29/11/2026: lo que hay que pulsar se ve como botón, no como texto */
+.ingesta .btn-revisar { border: 1px solid var(--baja); color: var(--baja); background: #FDEFF0; font: inherit; font-weight: 600; padding: .1rem .5rem; cursor: pointer; }
+.ingesta .btn-revisar.ok { border-color: var(--sube, #1B8A4B); color: var(--sube, #1B8A4B); background: transparent; }
