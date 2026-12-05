@@ -38,3 +38,18 @@ Revisión completa del código de la rama `btp` (src/ y api/) a petición de Jos
 - `yearly_results` 2026 tiene valores antiguos (21.724,66 · −8,26 %); ninguna pantalla lo usa. Se rellena al cierre del año.
 - Cerrar posición desde la app (`cerrarPosicion`) acepta fecha y valor reales, pero la pantalla aún no los pide: para cierres reales, mejor la ingesta por captura.
 - Al cerrar una posición no se suma su importe a la liquidez: la liquidez se actualiza con las capturas.
+
+## Corrección 05/12/2026 — rentabilidad por tesis (`serieTWRBloques`, `src/lib/bloques.js`)
+
+La gráfica de la tesis TESIS marcaba +17,9 % el 05/12/2026 frente a un resultado real de la nativa de −88 $ en 20 operaciones. Dos causas:
+
+1. **Arrancaba el 11/04/2026.** `bloquePorDefecto` mandaba a TESIS cualquier valor antiguo sin vida conocida. Ahora la serie de TESIS no admite fotos anteriores a `TESIS_ADOPCION` (30/09/2026) ni valores sin posición abierta ni cierre que los explique.
+2. **No contaba lo que pasa entre dos fotos.** Una posición abierta y cerrada entre dos cierres de semana no entraba nunca (NTAP, SMTC, RSW.L y JCI: −404 $), y el tramo entre la compra y la primera foto se perdía. Ahora, por semana, `r = Σ num ÷ Σ den`:
+   - sigue abierta → `den += valor anterior + dinero nuevo`; `num += valor + retirado`;
+   - cerrada en la semana → `den += valor anterior`; `num += closed_value`;
+   - alta de la semana (`entry_date` dentro de la semana) → `den += invertido`; `num += valor`;
+   - abierta y cerrada entre dos fotos → `den += invertido`; `num += closed_value`.
+
+   La serie empieza una foto antes de la primera del bloque para que las altas de esa semana cuenten. Vale para todas las tesis.
+
+Resultado con los datos del 05/12/2026: Tesis nativa +1,8 % desde el 27/09/2026 (máximo +6,4 % el 25/10, mínimo −4,7 % el 21/11). Es rentabilidad ponderada por tiempo; el resultado en dinero (−88 $) pesa más las semanas con más capital.

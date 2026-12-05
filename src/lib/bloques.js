@@ -151,13 +151,17 @@ export function tesisNiveles(p) {
 //  · Cada cierre semanal se asigna a la "vida" de la posición: la abierta si ya existía en esa fecha; si no,
 //    el cierre del histórico más próximo posterior (con SU bloque; bloquePorDefecto solo si no lo tiene).
 //  · TESIS excluye las posiciones Puente (entrada < 30/09/2026).
-//  · Semana a semana, por clave ticker|broker: r = Σ num ÷ Σ val_anterior, con
-//      sigue abierta  → num += val + max(0, inv_ant − inv) (retirada / cierre parcial: no es pérdida)
-//                       − max(0, inv − inv_ant) (dinero nuevo); si hubo un cierre parcial registrado en la
-//                       semana, se usa su closed_value en lugar de la Δinvertido.
-//      cerrada en la semana (en el histórico, closed_date en (sem_ant, sem]) → num += closed_value
-//      desaparece sin cierre registrado → fuera de la semana (ni num ni den)
-//      alta de la semana → aún sin rendimiento
+//  · TESIS empieza en su adopción (30/09/2026): no entran fotos anteriores ni valores antiguos sin vida
+//    conocida (antes caían en TESIS por defecto y la curva arrancaba en abril). Corrección 05/12/2026.
+//  · Semana a semana, por clave ticker|broker: r = Σ num ÷ Σ den, con
+//      sigue abierta  → den += val_ant + dinero nuevo; num += val + retirado (cierre parcial registrado en la
+//                       semana → su closed_value; si no, la Δinvertido a la baja: no es pérdida)
+//      cerrada en la semana (en el histórico, closed_date en (sem_ant, sem]) → den += val_ant; num += closed_value
+//      alta de la semana (entry_date en (sem_ant, sem]) → den += invertido; num += val: el tramo entre la
+//                       compra y la primera foto cuenta (antes se perdía)
+//      abierta Y cerrada entre dos fotos (entry_date > sem_ant, closed_date <= sem) → den += invertido;
+//                       num += closed_value (antes no entraba nunca: NTAP, SMTC, RSW.L, JCI)
+//      desaparece sin cierre registrado, o aparece sin fecha de entrada en la semana → fuera (ni num ni den)
 // Devuelve { [bloque]: [{ fecha, pct }] } con pct acumulado en %.
 export function serieTWRBloques(snaps, positions = [], cierres = []) {
   const abiertas = new Map()
@@ -185,7 +189,8 @@ export function serieTWRBloques(snaps, positions = [], cierres = []) {
     if (c) return { bq: bloqueCierre(c), puente: puenteCierre(c) }
     const cualquiera = (abiertas.get(k) || [])[0]
     if (cualquiera) return { bq: bloqueDe(cualquiera), puente: esPuente(cualquiera) }
-    return { bq: bloquePorDefecto({ ticker }), puente: false }
+    const bq = bloquePorDefecto({ ticker })
+    return bq === 'TESIS' ? null : { bq, puente: false }               // sin vida conocida no es Tesis
   }
 
   const porBloque = {}   // bq -> week -> clave -> { val, inv }
@@ -194,40 +199,57 @@ export function serieTWRBloques(snaps, positions = [], cierres = []) {
     if (!Number.isFinite(val) || !(val > 0)) continue
     const clave = s.ticker + '|' + s.broker
     const v = vida(clave, s.ticker, s.week_end)
-    if (v.bq === 'TESIS' && v.puente) continue                     // la Tesis nativa no mide las Puente
+    if (!v) continue
+    if (v.bq === 'TESIS' && (v.puente || s.week_end < TESIS_ADOPCION)) continue   // nativa: ni Puente ni antes del 30/09
     const sem = ((porBloque[v.bq] ||= {})[s.week_end] ||= {})
     const prev = sem[clave] || { val: 0, inv: 0 }
     sem[clave] = { val: prev.val + val, inv: prev.inv + (Number.isFinite(inv) ? inv : 0) }
   }
 
+  const num0 = x => (Number.isFinite(Number(x)) ? Number(x) : 0)
   const cerradoEntre = (k, fa, fb) => (cierresDe.get(k) || []).filter(c => c.closed_date > fa && c.closed_date <= fb)
+  // Alta de la semana: algún lote (abierto, o ya cerrado después) con entrada en (fa, fb]
+  const altaEntre = (k, fa, fb) =>
+    (abiertas.get(k) || []).some(p => p.entry_date && p.entry_date > fa && p.entry_date <= fb) ||
+    (cierresDe.get(k) || []).some(c => c.entry_date && c.entry_date > fa && c.entry_date <= fb && c.closed_date > fb)
   // Semanas globales (no solo las del bloque): si todo el bloque se cierra en una semana, esa semana no
   // tiene filas del bloque pero sí debe cobrar los cierres
   const todas = [...new Set((snaps || []).map(x => x.week_end))].sort()
   const out = {}
   for (const [bq, sems] of Object.entries(porBloque)) {
-    const fechas = todas.slice(todas.indexOf(Object.keys(sems).sort()[0]))
+    // Una semana antes de la primera foto del bloque, para que las altas de esa primera semana cuenten
+    const fechas = todas.slice(Math.max(0, todas.indexOf(Object.keys(sems).sort()[0]) - 1))
+    // Abiertas y cerradas entre dos fotos, de este bloque
+    const relampago = (cierres || []).filter(c => c?.closed_date && c.entry_date && bloqueCierre(c) === bq &&
+      !(bq === 'TESIS' && puenteCierre(c)) && num0(c.invested) > 0 && Number.isFinite(Number(c.closed_value)))
     let acum = 1
-    const serie = [{ fecha: fechas[0], pct: 0 }]
+    let serie = [{ fecha: fechas[0], pct: 0 }]
     for (let i = 1; i < fechas.length; i++) {
       const fa = fechas[i - 1], fb = fechas[i]
       const a = sems[fa] || {}, b = sems[fb] || {}
-      if (!Object.keys(a).length && !Object.keys(b).length) continue   // bloque vacío esas semanas
+      const rel = relampago.filter(c => c.entry_date > fa && c.closed_date <= fb)
+      if (!Object.keys(a).length && !Object.keys(b).length && !rel.length) continue   // bloque vacío esas semanas
       let num = 0, den = 0
       for (const [clave, y] of Object.entries(a)) {
         const x = b[clave]
-        const cs = cerradoEntre(clave, fa, fb)
-        const cobrado = cs.reduce((s, c) => s + (Number(c.closed_value) || 0), 0)
+        const cs = cerradoEntre(clave, fa, fb).filter(c => !(c.entry_date && c.entry_date > fa))   // los relámpago van aparte
+        const cobrado = cs.reduce((s, c) => s + num0(c.closed_value), 0)
         if (x) {
           const nuevo = x.inv && y.inv ? Math.max(0, x.inv - y.inv) : 0      // dinero añadido a la posición
           const retirado = cs.length ? cobrado : (x.inv && y.inv ? Math.max(0, y.inv - x.inv) : 0)
-          num += x.val - nuevo + retirado; den += y.val
+          num += x.val + retirado; den += y.val + nuevo
         } else if (cs.length) {
           num += cobrado; den += y.val                                      // cerrada en la semana: valor real de salida
         }
       }
+      for (const [clave, x] of Object.entries(b)) {                         // altas de la semana, desde su coste
+        if (a[clave] || !(x.inv > 0) || !altaEntre(clave, fa, fb)) continue
+        num += x.val; den += x.inv
+      }
+      for (const c of rel) { num += Number(c.closed_value); den += num0(c.invested) }
       if (den > 0) acum *= num / den
-      serie.push({ fecha: fb, pct: (acum - 1) * 100 })
+      if (i === 1 && !(den > 0)) serie = [{ fecha: fb, pct: 0 }]            // sin altas: la curva nace en su primera foto
+      else serie.push({ fecha: fb, pct: (acum - 1) * 100 })
     }
     out[bq] = serie
   }
