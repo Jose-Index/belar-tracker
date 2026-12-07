@@ -95,6 +95,29 @@ noticias y expertos, BTC Combo, oro, fechas de resultados) y deja lo material en
 Los commits de Belar se hacen desde el 15/11/2026 por `git push` con la conexión de GitHub de Claude (autor: el correo de José);
 el editor web con Chrome queda como plan B.
 
+## Segunda puerta: función Edge `belar` en Supabase (07/12/2026)
+Vercel devuelve a ratos su página de comprobación antibot (HTTP 403, "Vercel Security Checkpoint") a las peticiones de Belar,
+que no salen de un navegador (05/12 y 07/12/2026). El Vigía y la app no se ven afectados. Para no depender de Chrome,
+Belar tiene una segunda puerta que no pasa por Vercel:
+
+- Base: `https://aoexwfqlmfopemysyvtc.supabase.co/functions/v1/belar/`
+- Rutas (mismos parámetros y mismas respuestas que las de Vercel, con `"via":"supabase-edge"`):
+  `estado` · `lectura?que=…` · `escritura` (POST) · `quotes?symbols=…` · `history?symbol=…&range=…&ohlc=1`
+- Autorización: el mismo `Authorization: Bearer $BELAR_TOKEN` en TODAS las rutas, también en `quotes` e `history`.
+- Permisos: idénticos a `api/belar-escritura` (misma lista de tablas y acciones; sin delete ni `position_history`).
+- La función no guarda el token: solo su huella SHA-256 (constante `HUELLA`). A la base llega con la clave de servicio que
+  Supabase inyecta en la función (`SUPABASE_SERVICE_ROLE_KEY`); no hay secretos creados a mano.
+- `verify_jwt` desactivado (la función hace su propia autorización).
+- Código: `supabase/functions/belar/index.ts` (en el repo, con la huella sustituida por un marcador; el repo es público).
+  Se despliega con el conector de Supabase de Claude (proyecto BTP), no con Vercel.
+- Orden de uso: Vercel primero; si responde 403 con la página de comprobación, la función Edge.
+- Rotación del token: además de la variable de Vercel, recalcular la huella (`printf '%s' "$TOKEN" | sha256sum`) y volver a desplegar la función.
+- Pendiente: las tareas programadas (Belar diario y Belar gurús) siguen llamando solo a Vercel.
+
+```bash
+curl -s -H "Authorization: Bearer $BELAR_TOKEN" "https://aoexwfqlmfopemysyvtc.supabase.co/functions/v1/belar/lectura?que=todo"
+```
+
 ## Seguridad
 - Token en tiempo constante; sin token válido → 401 sin detalle.
 - La clave secreta no sale del servidor. La publicable sigue en el frontend con RLS intacto.
