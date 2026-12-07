@@ -2,11 +2,14 @@
 // Mismas rutas y mismos permisos que api/belar-lectura, api/belar-escritura, api/quotes y api/history del repo.
 //   GET  /functions/v1/belar/lectura?que=todo|posiciones|alertas|calendario|liquidez|historico|esquema|tabla
 //   POST /functions/v1/belar/escritura   { tabla, accion, datos, filtro, nota }
+//   POST /functions/v1/belar/cierre      { position_id, ticker, closed_date, closed_value, close_reason, … }
+//   POST /functions/v1/belar/aviso       { titulo, mensaje, prioridad }
 //   GET  /functions/v1/belar/quotes?symbols=A,B
 //   GET  /functions/v1/belar/history?symbol=X&range=3y&ohlc=1
 //   GET  /functions/v1/belar/estado
 // Autorización: Authorization: Bearer <BELAR_TOKEN> (o x-belar-token). Aquí solo vive la huella SHA-256 del token.
-// Base de datos: clave de servicio que Supabase inyecta en la función (SUPABASE_SERVICE_ROLE_KEY). Sin delete.
+// Base de datos: clave de servicio que Supabase inyecta en la función (SUPABASE_SERVICE_ROLE_KEY).
+// Único borrado: la baja de la posición en la ruta cierre.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const HUELLA = "<SHA-256 del BELAR_TOKEN>"; // el valor real solo está en la función desplegada
@@ -123,6 +126,73 @@ async function escritura(req: Request) {
   return json({ ok: true, tabla, accion, filas_afectadas: n, resultado, served_at: ahora(), via: "supabase-edge" });
 }
 
+// Cierre de UNA posición (07/12/2026, autorizado por José): replica registrarCierre de la app.
+// Body: { position_id, ticker, closed_date:'AAAA-MM-DD', closed_value, close_reason, notes?, pl_pct?, nota_repositorio?,
+//         sumar_caja?: bool, caja_importe?: número, simular?: bool }
+// Orden: alta en position_history → baja de esa única fila de positions (por id Y ticker) → alta en repositorio → caja.
+// Si la baja falla, el alta en position_history se deshace. Es el único borrado que admite la función.
+async function cierre(req: Request) {
+  const b = (await req.json().catch(() => ({}))) as any;
+  const id = Number(b.position_id);
+  const ticker = String(b.ticker || "");
+  const fecha = String(b.closed_date || "");
+  const motivo = String(b.close_reason || "");
+  const valor = Number(b.closed_value);
+  if (!Number.isInteger(id) || id <= 0 || !ticker) return json({ error: "position_id y ticker son obligatorios" }, 400);
+  if (b.closed_value === undefined || b.closed_value === null || !Number.isFinite(valor) || valor < 0) return json({ error: "closed_value debe ser un número ≥ 0" }, 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return json({ error: "closed_date debe ser AAAA-MM-DD" }, 400);
+  if (!motivo) return json({ error: "close_reason es obligatorio (xSL, xTP, manual…)" }, 400);
+  const filas = (await rest("positions?select=*&id=eq." + id)) as any[];
+  if (!filas.length) return json({ error: "no hay posición abierta con ese id" }, 404);
+  const p = filas[0];
+  if (p.ticker !== ticker) return json({ error: "el ticker no coincide con el de la posición", posicion: p.ticker }, 409);
+  const invertido = Number(p.invested);
+  const pl = invertido > 0 ? Math.round((valor / invertido - 1) * 10000) / 100 : null;
+  const hist = { ticker: p.ticker, broker: p.broker, entry_date: p.entry_date, closed_date: fecha, invested: p.invested, closed_value: valor,
+    pl_pct: b.pl_pct ?? pl, close_reason: motivo, clase: p.clase, fuente: p.fuente, apalancamiento: p.apalancamiento, bloque: p.bloque, notes: b.notes ?? null };
+  const plan = { position_history: hist, repositorio: { ticker: p.ticker, estado: "CERRADA", nota: b.nota_repositorio || (motivo + " · captura") },
+    baja_positions: { id: p.id, ticker: p.ticker }, caja: b.sumar_caja ? { broker: p.broker, importe: Number(b.caja_importe ?? valor) } : null };
+  if (b.simular) return json({ ok: true, simulacion: true, plan, served_at: ahora(), via: "supabase-edge" });
+  const h = (await rest("position_history", { method: "POST", body: [hist], prefer: "return=representation" })) as any[];
+  let bajas: any[] = [];
+  try {
+    bajas = (await rest("positions?id=eq." + id + "&ticker=eq." + encodeURIComponent(p.ticker), { method: "DELETE", prefer: "return=representation" })) as any[];
+    if (!bajas || !bajas.length) throw new Error("la baja no afectó a ninguna fila");
+  } catch (e) {
+    await rest("position_history?id=eq." + h[0].id, { method: "DELETE" }).catch(() => {});
+    return json({ error: "no se pudo dar de baja la posición; el cierre se ha deshecho: " + String((e as Error).message || e), served_at: ahora() }, 500);
+  }
+  const avisos: string[] = [];
+  let repo: any = null, liquidez: any = null;
+  try { repo = ((await rest("repositorio", { method: "POST", body: [plan.repositorio], prefer: "return=representation" })) as any[])[0]; }
+  catch (e) { avisos.push("repositorio: " + String((e as Error).message || e)); }
+  if (plan.caja && Number.isFinite(plan.caja.importe)) {
+    try {
+      const a = (await rest("app_state?key=eq.liquidez&select=value")) as any[];
+      const v = { ...(a[0]?.value || {}) };
+      v[p.broker] = Math.round((Number(v[p.broker] || 0) + plan.caja.importe) * 100) / 100;
+      await rest("app_state?key=eq.liquidez", { method: "PATCH", body: { value: v, updated_at: ahora() }, prefer: "return=representation" });
+      liquidez = v;
+    } catch (e) { avisos.push("caja: " + String((e as Error).message || e)); }
+  }
+  console.log("[belar-cierre edge] " + ahora() + " " + p.ticker + " id=" + id + " " + motivo + " valor=" + valor + " hist=" + h[0].id);
+  return json({ ok: true, position_history: h[0], baja: bajas.map((x) => ({ id: x.id, ticker: x.ticker })), repositorio: repo, liquidez, avisos, served_at: ahora(), via: "supabase-edge" });
+}
+
+// Aviso al móvil por el canal del Vigía (ntfy), igual que POST /api/vigia?aviso=1 de Vercel (07/12/2026).
+// Body: { titulo, mensaje, prioridad?: 3|4|5, tags?: [] }
+const NTFY = "https://ntfy.sh";
+const TOPIC = Deno.env.get("NTFY_TOPIC") || "<canal ntfy del Vigía>" /* el valor real solo está en la función desplegada */;
+async function aviso(req: Request) {
+  const b = (await req.json().catch(() => ({}))) as any;
+  const titulo = String(b.titulo || "").slice(0, 120), mensaje = String(b.mensaje || "").slice(0, 900);
+  if (!titulo || !mensaje) return json({ error: "POST con titulo y mensaje" }, 400);
+  const r = await fetch(NTFY, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ topic: TOPIC, title: titulo, message: mensaje, priority: [3, 4, 5].includes(b.prioridad) ? b.prioridad : 3,
+      tags: Array.isArray(b.tags) && b.tags.length ? b.tags.slice(0, 3).map(String) : ["bell"], click: "https://btp-belar.vercel.app" }) });
+  return json({ ok: r.ok, via: "supabase-edge" }, r.ok ? 200 : 502);
+}
+
 async function quote(symbol: string) {
   try {
     const r = await fetch("https://query1.finance.yahoo.com/v8/finance/chart/" + encodeURIComponent(symbol) + "?range=1mo&interval=1d", { headers: UA });
@@ -186,13 +256,15 @@ Deno.serve(async (req: Request) => {
     if (ruta === "estado") return json({ ok: true, via: "supabase-edge", served_at: ahora(), clave: SECRET.startsWith("eyJ") ? "jwt" : "sb_secret" });
     if (ruta === "lectura" && req.method === "GET") return await lectura(u.searchParams);
     if (ruta === "escritura" && req.method === "POST") return await escritura(req);
+    if (ruta === "cierre" && req.method === "POST") return await cierre(req);
+    if (ruta === "aviso" && req.method === "POST") return await aviso(req);
     if (ruta === "quotes" && req.method === "GET") {
       const symbols = (u.searchParams.get("symbols") || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 60);
       if (!symbols.length) return json({ error: "symbols requerido" }, 400);
       return json({ served_at: Date.now(), quotes: await Promise.all(symbols.map(quote)) });
     }
     if (ruta === "history" && req.method === "GET") return await history(u.searchParams);
-    return json({ error: "ruta no reconocida", rutas: "estado | lectura | escritura (POST) | quotes | history" }, 404);
+    return json({ error: "ruta no reconocida", rutas: "estado | lectura | escritura (POST) | cierre (POST) | aviso (POST) | quotes | history" }, 404);
   } catch (e) {
     return json({ error: String((e as Error).message || e), served_at: ahora() }, 500);
   }

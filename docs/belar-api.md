@@ -102,17 +102,33 @@ Belar tiene una segunda puerta que no pasa por Vercel:
 
 - Base: `https://aoexwfqlmfopemysyvtc.supabase.co/functions/v1/belar/`
 - Rutas (mismos parámetros y mismas respuestas que las de Vercel, con `"via":"supabase-edge"`):
-  `estado` · `lectura?que=…` · `escritura` (POST) · `quotes?symbols=…` · `history?symbol=…&range=…&ohlc=1`
+  `estado` · `lectura?que=…` · `escritura` (POST) · `quotes?symbols=…` · `history?symbol=…&range=…&ohlc=1` ·
+  `aviso` (POST, igual que `/api/vigia?aviso=1`) · `cierre` (POST, solo aquí; ver abajo).
 - Autorización: el mismo `Authorization: Bearer $BELAR_TOKEN` en TODAS las rutas, también en `quotes` e `history`.
-- Permisos: idénticos a `api/belar-escritura` (misma lista de tablas y acciones; sin delete ni `position_history`).
+- Permisos de `escritura`: idénticos a `api/belar-escritura` (misma lista de tablas y acciones; sin delete ni `position_history`).
 - La función no guarda el token: solo su huella SHA-256 (constante `HUELLA`). A la base llega con la clave de servicio que
-  Supabase inyecta en la función (`SUPABASE_SERVICE_ROLE_KEY`); no hay secretos creados a mano.
+  Supabase inyecta en la función (`SUPABASE_SERVICE_ROLE_KEY`); no hay secretos creados a mano. El canal de ntfy del aviso va
+  escrito en la función desplegada (o en `NTFY_TOPIC` si se define como secreto de la función).
 - `verify_jwt` desactivado (la función hace su propia autorización).
-- Código: `supabase/functions/belar/index.ts` (en el repo, con la huella sustituida por un marcador; el repo es público).
+- Código: `supabase/functions/belar/index.ts` (en el repo, con la huella y el canal sustituidos por marcadores; el repo es público).
   Se despliega con el conector de Supabase de Claude (proyecto BTP), no con Vercel.
 - Orden de uso: Vercel primero; si responde 403 con la página de comprobación, la función Edge.
 - Rotación del token: además de la variable de Vercel, recalcular la huella (`printf '%s' "$TOKEN" | sha256sum`) y volver a desplegar la función.
-- Pendiente: las tareas programadas (Belar diario y Belar gurús) siguen llamando solo a Vercel.
+
+### POST …/belar/cierre — sellar el cierre de UNA posición (07/12/2026, autorizado por José)
+Sustituye al cierre desde Chrome con la sesión de José. Replica `registrarCierre` de la app.
+Body: `{ position_id, ticker, closed_date: "AAAA-MM-DD", closed_value, close_reason, notes?, pl_pct?, nota_repositorio?, sumar_caja?, caja_importe?, simular? }`.
+- Comprueba que `ticker` coincide con el de la fila `position_id` (409 si no).
+- Orden: alta en `position_history` → baja de esa única fila de `positions` (por id y ticker) → alta en `repositorio` como CERRADA →
+  si `sumar_caja`, suma `caja_importe` (o `closed_value`) a `app_state.liquidez` del bróker.
+- Si la baja falla, el alta en `position_history` se deshace. `pl_pct` se calcula como `closed_value / invested − 1` si no se pasa.
+- `simular: true` devuelve el plan sin escribir nada. Es el único borrado que admite la función.
+
+### Tareas programadas con doble puerta (07/12/2026)
+- Belar diario: programas v4 en `app_state.belar_diario_codigo` (`datos` y `publicar` prueban Vercel y, si no devuelve JSON, la función Edge;
+  la última línea de `datos` dice qué puerta se usó). El arranque de la tarea descarga los programas con la misma doble puerta.
+  Huellas v4: `datos` adcbfbe2…7142e1b0, `publicar` 8f451bb5…fa17070a4.
+- Belar gurús: los bloques de lectura, guardado y aviso de su texto prueban Vercel y después la función Edge.
 
 ```bash
 curl -s -H "Authorization: Bearer $BELAR_TOKEN" "https://aoexwfqlmfopemysyvtc.supabase.co/functions/v1/belar/lectura?que=todo"
