@@ -58,6 +58,6 @@ Los nombres antiguos de `bloque` siguen admitidos; se quitan cuando no quede nin
 Decisión de José del 19/12/2026: la computación cuántica pasa a ser una estrategia propia a largo plazo.
 - `src/lib/bloques.js`: nuevo bloque `CUANTICA` (objetivo 3 %), detrás de ORO. `claseDe` lo deja en NUCLEO.
 - `src/pages/Posiciones.jsx` (`sinSL`): el bloque no lleva SL de precio; sale por invalidación escrita.
-- Base de datos: el CHECK `positions_bloque_check` necesita admitir `'CUANTICA'` (DDL con autorización de José).
+- Base de datos: el CHECK `positions_bloque_check` admite `CUANTICA` desde el 19/12/2026 (migración `positions_bloque_admite_cuantica`, autorizada por José). RGTI pasa a este bloque sin nivel de salida.
 - Objetivos en `app_state.bloques_objetivo`: TESIS 53, CUANTICA 3 (el resto, igual).
 - Reglas: tope del 3 % de la base para dinero nuevo; base en ETF UCITS (WQTM.DE en XTB) en tramos y hasta 2 valores puros como satélite; sin SL; invalidación por dilución (>15 % anual), caja (<18 meses) u hoja de ruta; revisión semestral.
