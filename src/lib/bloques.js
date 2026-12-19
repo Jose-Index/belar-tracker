@@ -1,4 +1,4 @@
-// BTP · Cartera v3.2 (adoptada 15/11/2026): diez tesis con peso objetivo (nueve + caja).
+// BTP · Cartera v3.2 (adoptada 15/11/2026): tesis con peso objetivo (más caja). 19/12/2026: se añade CUÁNTICAS.
 // Fuente de verdad de la estructura de cartera. Los pesos objetivo se pueden
 // sobrescribir desde app_state (key 'bloques_objetivo') sin tocar código.
 // Regla §7.3: una tesis a más de +5 puntos de su objetivo no recibe entradas nuevas.
@@ -14,6 +14,8 @@ export const BLOQUES = [
     ayuda: 'Máx. 5 líneas, tope del 3 % por línea. Empresas y mercados que José conoce por su profesión, ideas de cartas y 13F de gestores (tras Análisis Oportunidad ≥6/8) y grandes corporaciones no USA aguantadas meses. Invalidación escrita el día de entrada; revisión semestral; sin operarlas.' },
   { id: 'ORO',        label: 'ORO',                  corto: 'ORO',        objetivo: 12, color: '#B08D2F',
     ayuda: 'IGLN físico, en tramos y solo en retroceso. Sin SL. Invalidación: cierre semanal de GC=F < 3.000 $ o bancos centrales vendedores netos dos trimestres seguidos.' },
+  { id: 'CUANTICA',   label: 'CUÁNTICAS',            corto: 'CUÁNTICAS',  objetivo: 3,  color: '#0FA3B1',
+    ayuda: 'Computación cuántica a largo plazo (19/12/2026). Tope del 3 % de la base: no entra dinero nuevo por encima; si lo supera por revalorización, no se recorta. Base en ETF UCITS (WQTM) comprado en tramos y hasta 2 valores puros como satélite, ninguno más de la mitad del bloque. Sin SL de precio. Invalidación por valor: dilución anual >15 %, caja para menos de 18 meses o pérdida de su hoja de ruta frente a competidores. Revisión semestral.' },
   { id: 'BTC_LARGO',  label: 'BTC largo',            corto: 'BTC LARGO',  objetivo: 5,  color: '#17202E',
     ayuda: 'BTC en eToro con la aportación de 110 €/mes. Sin salida; horizonte 2036.' },
   { id: 'BTC_COMBO',  label: 'BTC Combo MA200',      corto: 'BTC COMBO',  objetivo: 5,  color: '#5B6B82',

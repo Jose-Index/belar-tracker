@@ -882,6 +882,7 @@ function sinSL(p) {
   if (bq === 'COPY') return 'COPYTRADING: sin SL por regla; corte el 07/04/2027'
   if (bq === 'BTC_LARGO') return 'BTC largo: sin SL, horizonte 2036'
   if (bq === 'SP500' || (bq === 'CONVICCION' && ETF_SP500.test(p.ticker || ''))) return 'SP500: ETF sin salida, horizonte ~10 años'
+  if (bq === 'CUANTICA') return 'CUÁNTICAS: sin SL de precio; sale por invalidación escrita, revisión semestral'
   if (bq === 'OETFS') return 'O/ETFs: sin stop de ticket; sale por invalidación escrita'
   return null
 }
